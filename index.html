@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="fr">
+  <head>
+    <!-- Encodage UTF-8 pour les caractères français -->
+    <meta charset="UTF-8" />
+
+    <!-- Rendre la page responsive sur mobile : 
+         - largeur = largeur du périphérique 
+         - zoom désactivé pour un vrai plein écran -->
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"
+    />
+
+    <title>Evasion</title>
+
+    <style>
+      /* Supprime les marges et les barres de défilement, 
+         met le fond en noir, et occupe tout l’écran */
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        overflow: hidden;
+        background: #000;
+        width: 100%;
+        height: 100%;
+        touch-action: none; /* empêche le scroll sur mobile */
+      }
+
+      /* Le canvas prend toute la taille de l’écran */
+      canvas {
+        display: block;
+        width: 100%;
+        height: 100%;
+        touch-action: none; /* empêche les gestes tactiles (zoom, scroll) */
+      }
+
+      /* Interface des boutons (start, finish, replay) */
+      #ui {
+        position: fixed; /* reste au-dessus du jeu */
+        top: 10px;
+        left: 50%;
+        transform: translateX(-50%); /* centre horizontalement */
+        z-index: 10; /* au-dessus du canvas */
+        text-align: center;
+        display: flex;
+        gap: 10px; /* espace entre les boutons */
+        flex-wrap: wrap; /* permet le retour à la ligne sur petits écrans */
+        justify-content: center;
+      }
+
+      /* Style des boutons */
+      button {
+        background: rgb(3, 233, 233);
+        color: rgb(254, 3, 233);
+        font-weight: bold;
+        border: 2px solid rgb(254, 3, 233);
+        border-radius: 5px;
+        padding: 10px 20px;
+        margin: 5px;
+        font-size: 16px;
+        cursor: pointer;
+      }
+
+      /* Réduction de la taille sur petits écrans */
+      @media (max-width: 480px) {
+        button {
+          padding: 8px 14px;
+          font-size: 14px;
+        }
+      }
+    </style>
+  </head>
+
+  <body>
+    <!-- Interface utilisateur : 3 boutons -->
+    <div id="ui">
+      <button id="startBtn">START</button>
+      <button id="finishBtn">FINISH</button>
+      <button id="replayBtn" style="display: none">REJOUER</button>
+    </div>
+
+    <!-- Zone de jeu -->
+    <canvas id="game"></canvas>
+
+    <script>
+      // Récupération du canvas et du contexte de dessin
+      const canvas = document.getElementById("game");
+      const ctx = canvas.getContext("2d");
+
+      // Variables globales du jeu
+      let W, H; // largeur et hauteur du canvas
+      let player, enemies; // joueur et tableau des ennemis
+      let running; // indique si le jeu tourne
+      let lastSplit; // temps depuis le dernier ajout d’ennemi
+      let lastFrameTime; // temps de la dernière frame (pour le calcul du dt)
+      let score; // score du joueur
+
+      // === AJUSTE LE CANVAS À LA TAILLE DE L’ÉCRAN ===
+      function resize() {
+        const dpr = window.devicePixelRatio || 1; // densité des pixels (pour écrans HD)
+        W = canvas.clientWidth * dpr; // largeur réelle du canvas
+        H = canvas.clientHeight * dpr; // hauteur réelle du canvas
+        canvas.width = W;
+        canvas.height = H;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0); // corrige le flou en haute densité
+
+        // Empêche le joueur de sortir de l’écran après redimensionnement
+        if (player) {
+          const half = player.size / 2;
+          player.x = Math.min(Math.max(player.x, half), canvas.clientWidth - half);
+          player.y = Math.min(Math.max(player.y, half), canvas.clientHeight - half);
+        }
+      }
+      window.addEventListener("resize", resize);
+
+      // === CRÉATION D’UN ENNEMI ALÉATOIRE ===
+      function makeEnemy() {
+        const speed = 60 + Math.random() * 120; // vitesse aléatoire
+        const angle = Math.random() * Math.PI * 2; // direction aléatoire
+        return {
+          x: Math.random() * canvas.clientWidth, // position X aléatoire
+          y: Math.random() * canvas.clientHeight, // position Y aléatoire
+          r: 15, // rayon de l’ennemi
+          vx: Math.cos(angle) * speed, // vitesse horizontale
+          vy: Math.sin(angle) * speed, // vitesse verticale
+          color: "#00ff1a", // couleur verte
+        };
+      }
+
+      // === INITIALISATION DU JEU ===
+      function init() {
+        resize(); // ajuste la taille du canvas
+        player = {
+          x: canvas.clientWidth / 2,
+          y: canvas.clientHeight / 2,
+          size: 20,
+          color: "#ff00ff", // rose
+        };
+        enemies = [makeEnemy()]; // un ennemi au départ
+        lastSplit = Date.now(); // minuteur pour ajouter d’autres ennemis
+        lastFrameTime = performance.now();
+        score = 0; // remise à zéro du score
+
+        // Affiche les bons boutons
+        document.getElementById("startBtn").style.display = "none";
+        document.getElementById("finishBtn").style.display = "inline-block";
+        document.getElementById("replayBtn").style.display = "none";
+      }
+
+      // === MISE À JOUR DU JEU ===
+      function update(dt) {
+        score += dt; // augmente le score avec le temps
+
+        // Déplacement des ennemis
+        enemies.forEach((e) => {
+          e.x += e.vx * dt;
+          e.y += e.vy * dt;
+
+          // Rebonds sur les bords
+          if (e.x - e.r < 0 || e.x + e.r > canvas.clientWidth) e.vx *= -1;
+          if (e.y - e.r < 0 || e.y + e.r > canvas.clientHeight) e.vy *= -1;
+        });
+
+        // Ajoute un nouvel ennemi toutes les 5 secondes
+        const now = Date.now();
+        if (now - lastSplit > 5000) {
+          enemies.push(makeEnemy());
+          lastSplit = now;
+        }
+
+        // Vérifie la collision avec le joueur
+        for (let e of enemies) {
+          const dx = player.x - e.x;
+          const dy = player.y - e.y;
+          if (Math.hypot(dx, dy) < player.size / 2 + e.r) {
+            gameOver(); // collision → fin du jeu
+            return false;
+          }
+        }
+
+        return true; // continue la boucle
+      }
+
+      // === DESSIN DES ÉLÉMENTS DU JEU ===
+      function draw() {
+        ctx.clearRect(0, 0, canvas.clientWidth, canvas.clientHeight); // efface l’écran
+
+        // Dessin du joueur (carré rose)
+        ctx.fillStyle = player.color;
+        ctx.fillRect(
+          player.x - player.size / 2,
+          player.y - player.size / 2,
+          player.size,
+          player.size
+        );
+
+        // Dessin des ennemis (cercles verts)
+        enemies.forEach((e) => {
+          ctx.beginPath();
+          ctx.fillStyle = e.color;
+          ctx.arc(e.x, e.y, e.r, 0, Math.PI * 2);
+          ctx.fill();
+        });
+
+        // Affichage du score (bas de l’écran)
+        ctx.fillStyle = "#fff";
+        ctx.font = "bold 20px sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "bottom";
+        ctx.fillText(
+          "Score : " + Math.floor(score),
+          canvas.clientWidth / 2,
+          canvas.clientHeight - 10
+        );
+      }
+
+      // === BOUCLE PRINCIPALE (animation) ===
+      function loop(timestamp) {
+        if (!running) return; // stoppe la boucle si le jeu est terminé
+
+        const dt = (timestamp - lastFrameTime) / 1000; // temps écoulé entre deux frames
+        lastFrameTime = timestamp;
+
+        const stillRunning = update(dt); // met à jour le jeu
+        if (!stillRunning) return;
+
+        draw(); // redessine
+        requestAnimationFrame(loop); // relance la boucle
+      }
+
+      // === CONVERTIT LES COORDONNÉES D'ÉVÉNEMENT EN COORDONNÉES CANVAS ===
+      function getCanvasPos(clientX, clientY) {
+        const rect = canvas.getBoundingClientRect();
+        return { x: clientX - rect.left, y: clientY - rect.top };
+      }
+
+      // === CONTRÔLES TACTILES ===
+      canvas.addEventListener(
+        "touchmove",
+        (e) => {
+          if (!running || !player) return;
+          e.preventDefault();
+          const t = e.touches[0];
+          const pos = getCanvasPos(t.clientX, t.clientY);
+          player.x = pos.x;
+          player.y = pos.y;
+        },
+        { passive: false }
+      );
+
+      // === CONTRÔLES SOURIS ===
+      canvas.addEventListener("mousemove", (e) => {
+        if (!running || !player) return;
+        const pos = getCanvasPos(e.clientX, e.clientY);
+        player.x = pos.x;
+        player.y = pos.y;
+      });
+
+      // === BOUTON START ===
+      document.getElementById("startBtn").addEventListener("click", () => {
+        init();
+        running = true;
+        requestAnimationFrame(loop);
+      });
+
+      // === BOUTON FINISH (arrête le jeu) ===
+      document.getElementById("finishBtn").addEventListener("click", () => {
+        running = false;
+        ctx.clearRect(0, 0, canvas.clientWidth, canvas.clientHeight);
+        document.getElementById("startBtn").style.display = "inline-block";
+        document.getElementById("finishBtn").style.display = "none";
+        document.getElementById("replayBtn").style.display = "none";
+      });
+
+      // === BOUTON REJOUER ===
+      document.getElementById("replayBtn").addEventListener("click", () => {
+        init();
+        running = true;
+        requestAnimationFrame(loop);
+      });
+
+      // === ÉCRAN DE GAME OVER ===
+      function gameOver() {
+        running = false; // stoppe la boucle
+
+        // Fond semi-transparent noir
+        ctx.fillStyle = "rgba(0, 0, 0, 0.6)";
+        ctx.fillRect(0, 0, canvas.clientWidth, canvas.clientHeight);
+
+        // Texte "GAME OVER"
+        ctx.fillStyle = "#ff0000";
+        ctx.font = "bold 40px sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("GAME OVER", canvas.clientWidth / 2, canvas.clientHeight / 2);
+
+        // Affiche le score final
+        ctx.fillStyle = "#fff";
+        ctx.font = "bold 24px sans-serif";
+        ctx.fillText(
+          "Score final : " + Math.floor(score),
+          canvas.clientWidth / 2,
+          canvas.clientHeight / 2 + 50
+        );
+
+        // Affiche le bouton Rejouer
+        document.getElementById("replayBtn").style.display = "inline-block";
+        document.getElementById("finishBtn").style.display = "none";
+      }
+
+      // Ajuste immédiatement à la taille de l’écran au chargement
+      resize();
+    </script>
+  </body>
+</html>
